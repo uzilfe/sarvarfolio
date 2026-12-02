@@ -1,0 +1,14 @@
+name = "skuter-giveaway-bot"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "skuter-giveaway"
+database_id = "00000000-0000-0000-0000-000000000000" # o'zingizning D1 ID'ingizni qo'ying
+
+[vars]
+ADMIN_IDS = "123456789"
+CHANNEL = "@kanal_nomi"
+INSTAGRAM_1 = "instagram_akkaunt_1"
+INSTAGRAM_2 = "instagram_akkaunt_2"

@@ -1,20 +1,19 @@
-export interface Env {
-  DB: D1Database;
-  /** BotFather bergan token (secret). */
-  BOT_TOKEN: string;
-  /** Webhook va /setup sahifasini himoya qiluvchi maxfiy so'z (secret). */
-  WEBHOOK_SECRET: string;
-  /** Adminlarning Telegram ID'lari, vergul bilan: "123,456". */
-  ADMIN_IDS: string;
+export interface Config {
+  /** BotFather bergan token. */
+  botToken: string;
+  /** Webhook va /api/setup sahifasini himoya qiluvchi maxfiy so'z. */
+  webhookSecret: string;
+  /** Admin bo'lish havolasi uchun maxfiy so'z: t.me/<bot>?start=admin_<shu>. */
+  adminSecret: string;
+  /** Doimiy adminlar (ixtiyoriy). Qolganlari admin havolasi orqali qo'shiladi. */
+  adminIds: Set<number>;
   /** Telegram kanal: "@kanal_nomi" yoki "-100..." */
-  CHANNEL: string;
-  /** Kanal havolasi (ixtiyoriy, CHANNEL @username bo'lsa avtomatik). */
-  CHANNEL_URL?: string;
-  /** Instagram akkauntlar username'lari. */
-  INSTAGRAM_1: string;
-  INSTAGRAM_2: string;
+  channel: string;
+  channelUrl?: string;
+  instagram1: string;
+  instagram2: string;
   /** Faqat test uchun: Telegram API manzili. */
-  TELEGRAM_API?: string;
+  telegramApi?: string;
 }
 
 // Telegram'ning bizga kerakli qismigina.
@@ -58,20 +57,32 @@ export interface TgUpdate {
   callback_query?: TgCallbackQuery;
 }
 
+/** Ishtirokchi (ro'yxatdan o'tganda bir marta yoziladi). */
 export interface Participant {
-  /** Ishtirok kodi ham shu raqam. */
-  id: number;
   tg_id: number;
   tg_username: string | null;
   first_name: string;
   last_name: string | null;
   source: string;
-  status: "active" | "pending" | "winner" | "disqualified";
-  /** Faqat g'olib bo'lganda so'raladi. */
-  winner_phone: string | null;
-  winner_ig: string | null;
+  created_at: string; // ISO
+}
+
+/** Faqat g'olib bo'lgan yoki chetlatilgan ishtirokchilar uchun. */
+export interface StatusRecord {
+  status: "winner" | "disqualified";
   note: string | null;
-  created_at: string;
+  phone: string | null;
+  ig: string | null;
+  at: string;
+}
+
+/** Hozir tekshirilayotgan g'olib (bitta). */
+export interface Pending {
+  tg_id: number;
+  step: "phone" | "ig" | "done";
+  phone: string | null;
+  ig: string | null;
+  drawn_at: string;
 }
 
 export type InlineButton =

@@ -2,8 +2,11 @@
 
 import { escapeHtml } from "./utils";
 
-/** Ishtirok kodi ko'rinishi: 7 → "0007". */
-export const code = (id: number) => String(id).padStart(4, "0");
+/**
+ * Qatnashish kodi Telegram ID'dan hosil bo'ladi (masalan 123456789 → "21I3V9").
+ * Har bir odamda boshqacha, takrorlanmaydi va qayta bosilsa ham o'zgarmaydi.
+ */
+export const code = (tgId: number) => tgId.toString(36).toUpperCase();
 
 export const T = {
   welcome: (ig1: string, ig2: string) =>

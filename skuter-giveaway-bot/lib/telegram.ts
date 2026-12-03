@@ -1,4 +1,4 @@
-import type { Env, InlineKeyboard } from "./types";
+import type { Config, InlineKeyboard, TgUser } from "./types";
 
 export class TelegramError extends Error {
   constructor(public method: string, public description: string, public code?: number) {
@@ -9,8 +9,8 @@ export class TelegramError extends Error {
 export class Telegram {
   private base: string;
 
-  constructor(env: Env) {
-    this.base = `${(env.TELEGRAM_API || "https://api.telegram.org").replace(/\/$/, "")}/bot${env.BOT_TOKEN}`;
+  constructor(cfg: Config) {
+    this.base = `${(cfg.telegramApi || "https://api.telegram.org").replace(/\/$/, "")}/bot${cfg.botToken}`;
   }
 
   async call<T = unknown>(method: string, payload: Record<string, unknown> | FormData = {}): Promise<T> {
@@ -67,8 +67,17 @@ export class Telegram {
       form.append("caption", caption);
       form.append("parse_mode", "HTML");
     }
-    form.append("document", new Blob([content]), filename);
+    form.append("document", new Blob([content as Uint8Array<ArrayBuffer>]), filename);
     return this.call("sendDocument", form);
+  }
+
+  /** Foydalanuvchining hozirgi ismi va username'i (o'zgargan bo'lishi mumkin). */
+  async getUser(userId: number): Promise<Partial<TgUser> | null> {
+    try {
+      return await this.call<Partial<TgUser>>("getChat", { chat_id: userId });
+    } catch {
+      return null;
+    }
   }
 
   /** Foydalanuvchi kanalda a'zomi? Bot kanalda admin bo'lishi shart. */

@@ -6,24 +6,24 @@ Instagram'dagi tanlov ishtirokchilarini ro'yxatdan o'tkazadigan va g'olibni taso
 
 ## Bot nima qiladi
 
-**Ishtirokchi uchun:**
+**Ishtirokchi uchun (2 ta bosish):**
 1. Instagram'dagi havola orqali botga kiradi (`/start`).
-2. Bot shartlarni ko'rsatadi: 2 ta Instagram va 1 ta Telegram kanal.
-3. Telegram kanal obunasini bot **avtomatik tekshiradi**.
-4. Ism, telefon (faqat "Raqamni yuborish" tugmasi orqali) va Instagram username kiritiladi.
-5. Ishtirokchi ishtirok raqamini oladi, masalan `№125`.
+2. Bot tanlov haqida yozadi va 3 ta shartni ko'rsatadi. Tugmalar quyidagi tartibda chiqadi:
+   - 1️⃣ Instagram sahifa
+   - 2️⃣ Instagram sahifa
+   - 3️⃣ Telegram kanal
+   - ✅ Tasdiqlash
+3. **«Tasdiqlash»** bosilganda bot Telegram kanal obunasini tekshiradi. Obuna bo'lgan bo'lsa, darhol **qatnashish kodini** beradi, masalan `0125`.
 
-Himoyalar:
-- Bitta Telegram akkaunt, bitta telefon va bitta Instagram username faqat bir marta ro'yxatdan o'tadi.
-- Birovning kontaktini yuborib bo'lmaydi.
-- Instagram username formati tekshiriladi. `@user`, `user` va profil havolasi qabul qilinadi.
+Ishtirokchidan hech narsa yozish so'ralmaydi. Bot uning Telegram ID, username va ismini avtomatik saqlaydi. Bitta Telegram akkaunt faqat bitta kod oladi.
 
 **Admin uchun** (`/admin` buyrug'i):
 - 📊 Statistika: jami, bugun qo'shilganlar, qayerdan kelgani (stories / reels / bio).
 - 📥 Barcha ishtirokchilarni Excel faylga yuklab olish.
-- 🎲 **G'olibni aniqlash.** Bot kriptografik random bilan g'olib tanlaydi va uning Telegram kanal obunasini qayta tekshiradi. Kanaldan chiqib ketganlar avtomatik chetlatiladi.
-- Admin g'olibning Instagram obunasini qo'lda tekshiradi, keyin **«Tasdiqlash»** yoki **«Qayta aniqlash»** tugmasini bosadi.
-- Tasdiqlanganda g'olibga bot orqali tabrik xabari boradi.
+- 🎲 **G'olibni aniqlash:**
+  1. Bot kriptografik random bilan g'olib tanlaydi va uning Telegram obunasini qayta tekshiradi. Kanaldan chiqib ketganlar avtomatik chetlatiladi.
+  2. Bot **g'olibning o'ziga** yozadi va undan telefon raqami (tugma orqali) hamda Instagram username'ini so'raydi. Javoblar adminga darhol keladi. Telefon va Instagram faqat shu bitta odamdan so'raladi.
+  3. Admin g'olibning Instagram obunasini qo'lda tekshiradi, keyin **«Tasdiqlash»** yoki **«Qayta aniqlash»** tugmasini bosadi. G'olibga tegishli xabar avtomatik boradi.
 - 🔴/🟢 Ro'yxatdan o'tishni yopish yoki ochish.
 
 > Instagram obunasini avtomatik tekshirishning qonuniy va ishonchli yo'li yo'q, shuning uchun faqat g'olib qo'lda tekshiriladi. Bu 1 daqiqalik ish: sahifangiz → **Followers** → qidiruvga username yozasiz.
@@ -106,12 +106,12 @@ Har joyga alohida havola qo'ying, shunda statistikada qaysi biri yaxshi ishlagan
 1. Botga `/admin` yozing → **🔴 Ro'yxatdan o'tishni yopish**.
 2. Xohlasangiz **📥 Excel** orqali ro'yxatni saqlab oling.
 3. **🎲 G'olibni aniqlash** tugmasini bosing. Ekranni yozib olish yoki jonli efir tavsiya qilinadi, bu shaffoflik uchun yaxshi.
-4. Bot g'olib kartasini ko'rsatadi: raqami, ismi, telefoni, Instagram'i. Telegram kanal obunasi allaqachon tekshirilgan bo'ladi.
-5. Instagram'da ikkala sahifangizda tekshiring: **Followers** → qidiruvga g'olibning username'ini yozing.
+4. Bot g'olib kartasini ko'rsatadi: kodi, Telegram profili va username'i. Telegram kanal obunasi allaqachon tekshirilgan bo'ladi. Shu paytda bot g'olibga yozib, undan telefon va Instagram username so'raydi.
+5. G'olib javob berganda telefon va Instagram sizga keladi. Shundan keyin Instagram'da ikkala sahifangizda tekshirasiz: **Followers** → qidiruvga username yozasiz.
    - Ikkalasida ham bor bo'lsa → **✅ Tasdiqlash**. G'olibga tabrik xabari boradi.
-   - Bo'lmasa → **❌ Qayta aniqlash**. Bot keyingi g'olibni avtomatik tanlaydi.
+   - Bo'lmasa yoki g'olib uzoq javob bermasa → **❌ Qayta aniqlash**. Bot keyingi g'olibni avtomatik tanlaydi.
 
-Tanlov shartlariga quyidagi qoidani yozib qo'yishni tavsiya qilaman: *"G'olib aniqlanganda barcha obunalar tekshiriladi. Shart bajarilmagan bo'lsa, g'olib qayta aniqlanadi."*
+Tanlov shartlariga quyidagi qoidani yozib qo'yishni tavsiya qilaman: *"G'olib aniqlanganda barcha obunalar tekshiriladi. Shart bajarilmagan bo'lsa yoki g'olib 24 soat ichida javob bermasa, g'olib qayta aniqlanadi."*
 
 ---
 

@@ -2,53 +2,56 @@
 
 import { escapeHtml } from "./utils";
 
+/** Ishtirok kodi ko'rinishi: 7 → "0007". */
+export const code = (id: number) => String(id).padStart(4, "0");
+
 export const T = {
   welcome: (ig1: string, ig2: string) =>
     `🛵 <b>Skuter yutib olish tanlovi!</b>\n\n` +
-    `Ishtirok etish uchun 3 ta shart:\n` +
+    `Tanlovda qatnashib, <b>skuter</b> yutib olishingiz mumkin! Buning uchun 3 ta shartni bajaring:\n\n` +
     `1️⃣ Instagram: <b>@${escapeHtml(ig1)}</b> sahifasiga obuna bo'ling\n` +
     `2️⃣ Instagram: <b>@${escapeHtml(ig2)}</b> sahifasiga obuna bo'ling\n` +
     `3️⃣ Telegram kanalimizga obuna bo'ling\n\n` +
-    `⚠️ Instagram obunasi g'olib aniqlanganda tekshiriladi. Shartni bajarmagan bo'lsangiz, ` +
-    `sovg'a boshqa ishtirokchiga o'tadi. G'olib aniqlanguncha obunadan chiqmang.\n\n` +
-    `Obuna bo'lgach, pastdagi <b>«✅ Obuna bo'ldim»</b> tugmasini bosing.`,
+    `Shartlarni bajargach, <b>«✅ Tasdiqlash»</b> tugmasini bosing va tanlovda qatnashish kodingizni oling.\n\n` +
+    `⚠️ G'olib aniqlanganda barcha obunalar tekshiriladi. G'olib aniqlanguncha obunadan chiqmang!`,
 
+  confirmButton: "✅ Tasdiqlash",
   notSubscribed: "❌ Siz hali Telegram kanalimizga obuna bo'lmagansiz. Obuna bo'lib, qayta bosing.",
-  subscribedOk: "✅ Telegram obunasi tasdiqlandi!",
-  askName: "✍️ Ism va familiyangizni yozing:\n\n<i>Masalan: Aziz Karimov</i>",
-  badName: "❗ Iltimos, ism va familiyangizni to'g'ri yozing (2–64 belgi).",
-  askPhone: "📱 Telefon raqamingizni pastdagi <b>«📱 Raqamni yuborish»</b> tugmasi orqali yuboring.",
-  phoneButton: "📱 Raqamni yuborish",
-  badPhone: "❗ Iltimos, raqamni faqat pastdagi <b>«📱 Raqamni yuborish»</b> tugmasi orqali yuboring.",
-  phoneTaken: "❗ Bu telefon raqam bilan allaqachon ro'yxatdan o'tilgan.",
-  askInstagram:
-    "📸 Instagram username'ingizni yozing.\n\n" +
-    "<i>Masalan: @aziz_karimov yoki profilingiz havolasi.\n" +
-    "Bilmasangiz: Instagram'da profilingizni oching, eng tepadagi nom — sizning username'ingiz.</i>",
-  badInstagram:
-    "❗ Username noto'g'ri. Unda faqat lotin harflari, raqamlar, nuqta (.) va pastki chiziq (_) bo'ladi.\n" +
-    "Qaytadan yozing, masalan: <code>aziz_karimov</code>",
-  instagramTaken: "❗ Bu Instagram akkaunt bilan allaqachon boshqa odam ro'yxatdan o'tgan.",
-  confirm: (name: string, phone: string, ig: string) =>
-    `Ma'lumotlaringizni tekshiring:\n\n` +
-    `👤 Ism: <b>${escapeHtml(name)}</b>\n` +
-    `📱 Telefon: <b>${escapeHtml(phone)}</b>\n` +
-    `📸 Instagram: <b>@${escapeHtml(ig)}</b>\n\n` +
-    `Hammasi to'g'rimi?`,
-  confirmYes: "✅ Ha, to'g'ri",
-  confirmEdit: "✏️ Qaytadan to'ldirish",
   registered: (id: number) =>
-    `🎉 <b>Tabriklaymiz, siz ro'yxatdan o'tdingiz!</b>\n\n` +
-    `🎟 Ishtirok raqamingiz: <b>№${id}</b>\n\n` +
+    `🎉 <b>Tabriklaymiz, siz tanlov ishtirokchisisiz!</b>\n\n` +
+    `🎟 Qatnashish kodingiz: <b>${code(id)}</b>\n\n` +
     `G'olib tasodifiy tarzda aniqlanadi. Natijalarni kanalimizda kuzatib boring.\n` +
     `⚠️ G'olib aniqlanguncha Instagram va Telegram sahifalarimizdan obunadan chiqmang!`,
-  alreadyRegistered: (id: number, ig: string) =>
-    `Siz allaqachon ro'yxatdan o'tgansiz ✅\n\n🎟 Ishtirok raqamingiz: <b>№${id}</b>\n📸 Instagram: <b>@${escapeHtml(ig)}</b>`,
+  alreadyRegistered: (id: number) =>
+    `Siz allaqachon tanlov ishtirokchisisiz ✅\n\n🎟 Qatnashish kodingiz: <b>${code(id)}</b>`,
   registrationClosed: "⛔ Tanlovda ro'yxatdan o'tish yakunlangan. Kanalimizni kuzatib boring!",
   pressStart: "Tanlovda qatnashish uchun /start buyrug'ini bosing.",
   techError: "⚠️ Texnik xatolik yuz berdi. Birozdan so'ng qayta urinib ko'ring.",
-  subscribeButton: "✅ Obuna bo'ldim",
-  winnerMessage:
-    "🎉🎉🎉 <b>Tabriklaymiz! Siz tanlov g'olibi bo'ldingiz!</b>\n\n" +
-    "🛵 Skuterni topshirish bo'yicha tez orada siz bilan bog'lanamiz.",
+
+  // --- G'olib bilan muloqot ---
+  winnerSelected: (id: number) =>
+    `🎉 <b>Tabriklaymiz! Tanlovda sizning kodingiz (${code(id)}) tushdi!</b>\n\n` +
+    `G'oliblikni tasdiqlash uchun shartlar bajarilganini tekshiramiz.\n\n` +
+    `📱 Avval pastdagi <b>«📱 Raqamni yuborish»</b> tugmasi orqali telefon raqamingizni yuboring — siz bilan shu raqam orqali bog'lanamiz.`,
+  phoneButton: "📱 Raqamni yuborish",
+  badPhone: "❗ Iltimos, raqamni pastdagi <b>«📱 Raqamni yuborish»</b> tugmasi orqali yuboring.",
+  askInstagram:
+    "✅ Raqam qabul qilindi.\n\n📸 Endi Instagram username'ingizni yozing (obunani tekshirish uchun).\n\n" +
+    "<i>Masalan: @aziz_karimov yoki profilingiz havolasi.</i>",
+  badInstagram:
+    "❗ Username noto'g'ri. Unda faqat lotin harflari, raqamlar, nuqta (.) va pastki chiziq (_) bo'ladi.\n" +
+    "Qaytadan yozing yoki profilingiz havolasini yuboring.",
+  winnerInfoReceived:
+    "✅ Rahmat! Ma'lumotlaringiz qabul qilindi. Obunalarni tekshirib, tez orada siz bilan bog'lanamiz.",
+  winnerConfirmed:
+    "🏆 <b>Siz tanlov g'olibi sifatida tasdiqlandingiz!</b>\n\n🛵 Skuterni topshirish bo'yicha tez orada siz bilan bog'lanamiz.",
+  winnerRejected:
+    "😔 Afsuski, tekshiruvda tanlov shartlari to'liq bajarilmagani aniqlandi, shuning uchun g'olib qayta aniqlanadi.",
+};
+
+/** Telefon raqamini yuborish tugmasi (pastki klaviatura). */
+export const PHONE_KEYBOARD = {
+  keyboard: [[{ text: T.phoneButton, request_contact: true }]],
+  resize_keyboard: true,
+  one_time_keyboard: true,
 };

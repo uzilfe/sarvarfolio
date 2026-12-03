@@ -7,11 +7,12 @@ var SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tg_id INTEGER NOT NULL UNIQUE,
     tg_username TEXT,
-    full_name TEXT NOT NULL,
-    phone TEXT NOT NULL UNIQUE,
-    ig_username TEXT NOT NULL UNIQUE,
+    first_name TEXT NOT NULL,
+    last_name TEXT,
     source TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
+    winner_phone TEXT,
+    winner_ig TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
@@ -75,32 +76,29 @@ function getParticipant(db, id) {
   return db.prepare("SELECT * FROM participants WHERE id = ?").bind(id).first();
 }
 __name(getParticipant, "getParticipant");
-async function isPhoneTaken(db, phone, exceptTgId) {
-  const row = await db.prepare("SELECT 1 FROM participants WHERE phone = ? AND tg_id != ?").bind(phone, exceptTgId).first();
-  return row !== null;
+async function registerParticipant(db, p) {
+  await db.prepare(
+    `INSERT INTO participants (tg_id, tg_username, first_name, last_name, source)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(tg_id) DO NOTHING`
+  ).bind(p.tgId, p.tgUsername ?? null, p.firstName, p.lastName ?? null, p.source).run();
+  return await getParticipantByTg(db, p.tgId);
 }
-__name(isPhoneTaken, "isPhoneTaken");
-async function isInstagramTaken(db, ig, exceptTgId) {
-  const row = await db.prepare("SELECT 1 FROM participants WHERE ig_username = ? AND tg_id != ?").bind(ig, exceptTgId).first();
-  return row !== null;
+__name(registerParticipant, "registerParticipant");
+async function refreshTelegramInfo(db, u) {
+  await db.prepare(
+    `UPDATE participants SET tg_username = ?, first_name = ?, last_name = ?
+       WHERE tg_id = ? AND (tg_username IS NOT ? OR first_name IS NOT ? OR last_name IS NOT ?)`
+  ).bind(u.username ?? null, u.first_name, u.last_name ?? null, u.id, u.username ?? null, u.first_name, u.last_name ?? null).run();
 }
-__name(isInstagramTaken, "isInstagramTaken");
-async function insertParticipant(db, p) {
-  try {
-    const row = await db.prepare(
-      `INSERT INTO participants (tg_id, tg_username, full_name, phone, ig_username, source)
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id`
-    ).bind(p.tgId, p.tgUsername ?? null, p.fullName, p.phone, p.ig, p.source).first();
-    return { ok: true, id: row.id };
-  } catch (e) {
-    const msg = String(e);
-    if (msg.includes("participants.tg_id")) return { ok: false, reason: "tg" };
-    if (msg.includes("participants.phone")) return { ok: false, reason: "phone" };
-    if (msg.includes("participants.ig_username")) return { ok: false, reason: "instagram" };
-    throw e;
-  }
+__name(refreshTelegramInfo, "refreshTelegramInfo");
+async function setWinnerPhone(db, id, phone) {
+  await db.prepare("UPDATE participants SET winner_phone = ? WHERE id = ?").bind(phone, id).run();
 }
-__name(insertParticipant, "insertParticipant");
+__name(setWinnerPhone, "setWinnerPhone");
+async function setWinnerInstagram(db, id, ig) {
+  await db.prepare("UPDATE participants SET winner_ig = ? WHERE id = ?").bind(ig, id).run();
+}
+__name(setWinnerInstagram, "setWinnerInstagram");
 async function activeParticipantIds(db) {
   const { results } = await db.prepare("SELECT id FROM participants WHERE status = 'active'").all();
   return results.map((r) => r.id);
@@ -123,7 +121,7 @@ async function stats(db) {
   const [byStatus, bySource, today] = await db.batch([
     db.prepare("SELECT status AS k, COUNT(*) AS n FROM participants GROUP BY status"),
     db.prepare("SELECT source AS k, COUNT(*) AS n FROM participants GROUP BY source ORDER BY n DESC"),
-    db.prepare("SELECT 'today' AS k, COUNT(*) AS n FROM participants WHERE date(created_at) = date('now')")
+    db.prepare("SELECT 'today' AS k, COUNT(*) AS n FROM participants WHERE date(created_at, '+5 hours') = date('now', '+5 hours')")
   ]);
   const status = {};
   let total = 0;
@@ -131,12 +129,7 @@ async function stats(db) {
     status[r.k] = r.n;
     total += r.n;
   }
-  return {
-    total,
-    status,
-    sources: bySource.results,
-    today: today.results[0]?.n ?? 0
-  };
+  return { total, status, sources: bySource.results, today: today.results[0]?.n ?? 0 };
 }
 __name(stats, "stats");
 async function allParticipants(db) {
@@ -226,61 +219,60 @@ function toExcelTsv(rows) {
   out[0] = 255;
   out[1] = 254;
   for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    out[2 + i * 2] = code & 255;
-    out[3 + i * 2] = code >> 8;
+    const code2 = text.charCodeAt(i);
+    out[2 + i * 2] = code2 & 255;
+    out[3 + i * 2] = code2 >> 8;
   }
   return out;
 }
 __name(toExcelTsv, "toExcelTsv");
 
 // src/texts.ts
+var code = /* @__PURE__ */ __name((id) => String(id).padStart(4, "0"), "code");
 var T = {
   welcome: /* @__PURE__ */ __name((ig1, ig2) => `\u{1F6F5} <b>Skuter yutib olish tanlovi!</b>
 
-Ishtirok etish uchun 3 ta shart:
+Tanlovda qatnashib, <b>skuter</b> yutib olishingiz mumkin! Buning uchun 3 ta shartni bajaring:
+
 1\uFE0F\u20E3 Instagram: <b>@${escapeHtml(ig1)}</b> sahifasiga obuna bo'ling
 2\uFE0F\u20E3 Instagram: <b>@${escapeHtml(ig2)}</b> sahifasiga obuna bo'ling
 3\uFE0F\u20E3 Telegram kanalimizga obuna bo'ling
 
-\u26A0\uFE0F Instagram obunasi g'olib aniqlanganda tekshiriladi. Shartni bajarmagan bo'lsangiz, sovg'a boshqa ishtirokchiga o'tadi. G'olib aniqlanguncha obunadan chiqmang.
+Shartlarni bajargach, <b>\xAB\u2705 Tasdiqlash\xBB</b> tugmasini bosing va tanlovda qatnashish kodingizni oling.
 
-Obuna bo'lgach, pastdagi <b>\xAB\u2705 Obuna bo'ldim\xBB</b> tugmasini bosing.`, "welcome"),
+\u26A0\uFE0F G'olib aniqlanganda barcha obunalar tekshiriladi. G'olib aniqlanguncha obunadan chiqmang!`, "welcome"),
+  confirmButton: "\u2705 Tasdiqlash",
   notSubscribed: "\u274C Siz hali Telegram kanalimizga obuna bo'lmagansiz. Obuna bo'lib, qayta bosing.",
-  subscribedOk: "\u2705 Telegram obunasi tasdiqlandi!",
-  askName: "\u270D\uFE0F Ism va familiyangizni yozing:\n\n<i>Masalan: Aziz Karimov</i>",
-  badName: "\u2757 Iltimos, ism va familiyangizni to'g'ri yozing (2\u201364 belgi).",
-  askPhone: "\u{1F4F1} Telefon raqamingizni pastdagi <b>\xAB\u{1F4F1} Raqamni yuborish\xBB</b> tugmasi orqali yuboring.",
-  phoneButton: "\u{1F4F1} Raqamni yuborish",
-  badPhone: "\u2757 Iltimos, raqamni faqat pastdagi <b>\xAB\u{1F4F1} Raqamni yuborish\xBB</b> tugmasi orqali yuboring.",
-  phoneTaken: "\u2757 Bu telefon raqam bilan allaqachon ro'yxatdan o'tilgan.",
-  askInstagram: "\u{1F4F8} Instagram username'ingizni yozing.\n\n<i>Masalan: @aziz_karimov yoki profilingiz havolasi.\nBilmasangiz: Instagram'da profilingizni oching, eng tepadagi nom \u2014 sizning username'ingiz.</i>",
-  badInstagram: "\u2757 Username noto'g'ri. Unda faqat lotin harflari, raqamlar, nuqta (.) va pastki chiziq (_) bo'ladi.\nQaytadan yozing, masalan: <code>aziz_karimov</code>",
-  instagramTaken: "\u2757 Bu Instagram akkaunt bilan allaqachon boshqa odam ro'yxatdan o'tgan.",
-  confirm: /* @__PURE__ */ __name((name, phone, ig) => `Ma'lumotlaringizni tekshiring:
+  registered: /* @__PURE__ */ __name((id) => `\u{1F389} <b>Tabriklaymiz, siz tanlov ishtirokchisisiz!</b>
 
-\u{1F464} Ism: <b>${escapeHtml(name)}</b>
-\u{1F4F1} Telefon: <b>${escapeHtml(phone)}</b>
-\u{1F4F8} Instagram: <b>@${escapeHtml(ig)}</b>
-
-Hammasi to'g'rimi?`, "confirm"),
-  confirmYes: "\u2705 Ha, to'g'ri",
-  confirmEdit: "\u270F\uFE0F Qaytadan to'ldirish",
-  registered: /* @__PURE__ */ __name((id) => `\u{1F389} <b>Tabriklaymiz, siz ro'yxatdan o'tdingiz!</b>
-
-\u{1F39F} Ishtirok raqamingiz: <b>\u2116${id}</b>
+\u{1F39F} Qatnashish kodingiz: <b>${code(id)}</b>
 
 G'olib tasodifiy tarzda aniqlanadi. Natijalarni kanalimizda kuzatib boring.
 \u26A0\uFE0F G'olib aniqlanguncha Instagram va Telegram sahifalarimizdan obunadan chiqmang!`, "registered"),
-  alreadyRegistered: /* @__PURE__ */ __name((id, ig) => `Siz allaqachon ro'yxatdan o'tgansiz \u2705
+  alreadyRegistered: /* @__PURE__ */ __name((id) => `Siz allaqachon tanlov ishtirokchisisiz \u2705
 
-\u{1F39F} Ishtirok raqamingiz: <b>\u2116${id}</b>
-\u{1F4F8} Instagram: <b>@${escapeHtml(ig)}</b>`, "alreadyRegistered"),
+\u{1F39F} Qatnashish kodingiz: <b>${code(id)}</b>`, "alreadyRegistered"),
   registrationClosed: "\u26D4 Tanlovda ro'yxatdan o'tish yakunlangan. Kanalimizni kuzatib boring!",
   pressStart: "Tanlovda qatnashish uchun /start buyrug'ini bosing.",
   techError: "\u26A0\uFE0F Texnik xatolik yuz berdi. Birozdan so'ng qayta urinib ko'ring.",
-  subscribeButton: "\u2705 Obuna bo'ldim",
-  winnerMessage: "\u{1F389}\u{1F389}\u{1F389} <b>Tabriklaymiz! Siz tanlov g'olibi bo'ldingiz!</b>\n\n\u{1F6F5} Skuterni topshirish bo'yicha tez orada siz bilan bog'lanamiz."
+  // --- G'olib bilan muloqot ---
+  winnerSelected: /* @__PURE__ */ __name((id) => `\u{1F389} <b>Tabriklaymiz! Tanlovda sizning kodingiz (${code(id)}) tushdi!</b>
+
+G'oliblikni tasdiqlash uchun shartlar bajarilganini tekshiramiz.
+
+\u{1F4F1} Avval pastdagi <b>\xAB\u{1F4F1} Raqamni yuborish\xBB</b> tugmasi orqali telefon raqamingizni yuboring \u2014 siz bilan shu raqam orqali bog'lanamiz.`, "winnerSelected"),
+  phoneButton: "\u{1F4F1} Raqamni yuborish",
+  badPhone: "\u2757 Iltimos, raqamni pastdagi <b>\xAB\u{1F4F1} Raqamni yuborish\xBB</b> tugmasi orqali yuboring.",
+  askInstagram: "\u2705 Raqam qabul qilindi.\n\n\u{1F4F8} Endi Instagram username'ingizni yozing (obunani tekshirish uchun).\n\n<i>Masalan: @aziz_karimov yoki profilingiz havolasi.</i>",
+  badInstagram: "\u2757 Username noto'g'ri. Unda faqat lotin harflari, raqamlar, nuqta (.) va pastki chiziq (_) bo'ladi.\nQaytadan yozing yoki profilingiz havolasini yuboring.",
+  winnerInfoReceived: "\u2705 Rahmat! Ma'lumotlaringiz qabul qilindi. Obunalarni tekshirib, tez orada siz bilan bog'lanamiz.",
+  winnerConfirmed: "\u{1F3C6} <b>Siz tanlov g'olibi sifatida tasdiqlandingiz!</b>\n\n\u{1F6F5} Skuterni topshirish bo'yicha tez orada siz bilan bog'lanamiz.",
+  winnerRejected: "\u{1F614} Afsuski, tekshiruvda tanlov shartlari to'liq bajarilmagani aniqlandi, shuning uchun g'olib qayta aniqlanadi."
+};
+var PHONE_KEYBOARD = {
+  keyboard: [[{ text: T.phoneButton, request_contact: true }]],
+  resize_keyboard: true,
+  one_time_keyboard: true
 };
 
 // src/admin.ts
@@ -297,6 +289,7 @@ function tashkentTime(utc) {
   return new Date(d.getTime() + 5 * 36e5).toISOString().replace("T", " ").slice(0, 16);
 }
 __name(tashkentTime, "tashkentTime");
+var fullName = /* @__PURE__ */ __name((p) => [p.first_name, p.last_name].filter(Boolean).join(" "), "fullName");
 async function panelText(env) {
   const s = await stats(env.DB);
   const open = await isRegistrationOpen(env.DB);
@@ -334,32 +327,30 @@ async function showPanel(env, tg, chatId) {
   await tg.sendMessage(chatId, await panelText(env), await panelKeyboard(env));
 }
 __name(showPanel, "showPanel");
-function winnerCard(env, p, eligible, skipped) {
-  const tgLink = p.tg_username ? `<a href="tg://user?id=${p.tg_id}">${escapeHtml(p.full_name)}</a> (@${escapeHtml(p.tg_username)})` : `<a href="tg://user?id=${p.tg_id}">${escapeHtml(p.full_name)}</a>`;
-  let text = `\u{1F3B2} <b>G'olib aniqlandi!</b> (tasdiqlash kutilmoqda)
-
-\u{1F39F} Raqam: <b>\u2116${p.id}</b>
-\u{1F464} Ism: <b>${escapeHtml(p.full_name)}</b>
-\u{1F4F1} Telefon: <b>${escapeHtml(p.phone)}</b>
-\u{1F4F8} Instagram: <a href="https://instagram.com/${p.ig_username}">@${escapeHtml(p.ig_username)}</a>
-\u{1F4AC} Telegram: ${tgLink}
+function winnerInfo(p) {
+  const name = escapeHtml(fullName(p));
+  return `\u{1F39F} Kod: <b>${code(p.id)}</b>
+\u{1F464} Telegram: <a href="tg://user?id=${p.tg_id}">${name}</a>` + (p.tg_username ? ` (@${escapeHtml(p.tg_username)})` : " <i>(username yo'q)</i>") + `
+\u{1F194} Telegram ID: <code>${p.tg_id}</code>
+\u{1F4F1} Telefon: ${p.winner_phone ? `<b>${escapeHtml(p.winner_phone)}</b>` : "\u23F3 <i>kutilmoqda</i>"}
+\u{1F4F8} Instagram: ${p.winner_ig ? `<a href="https://instagram.com/${p.winner_ig}">@${escapeHtml(p.winner_ig)}</a>` : "\u23F3 <i>kutilmoqda</i>"}
 \u{1F4CD} Manba: ${escapeHtml(p.source)}
-\u{1F552} Ro'yxatdan o'tgan: ${tashkentTime(p.created_at)}
-`;
-  if (eligible !== null) text += `
-\u{1F465} Qur'ada qatnashgan faol ishtirokchilar: <b>${eligible}</b>
-`;
-  if (skipped > 0) text += `\u{1F6AB} Telegram kanaldan chiqib ketgani uchun chetlatildi: <b>${skipped}</b> ta
-`;
-  text += `
-\u2705 Telegram kanal obunasi tasdiqlandi.
-
-\u{1F449} <b>Endi Instagram'ni qo'lda tekshiring:</b>
-@${escapeHtml(env.INSTAGRAM_1)} va @${escapeHtml(env.INSTAGRAM_2)} sahifalaringizda <b>Followers</b> \u2192 qidiruvga <code>${escapeHtml(p.ig_username)}</code> yozing.
-Ikkala sahifada ham bo'lsa \u2014 \xABTasdiqlash\xBB, bo'lmasa \u2014 \xABQayta aniqlash\xBB.`;
-  return text;
+\u{1F552} Qatnashgan vaqti: ${tashkentTime(p.created_at)}`;
 }
-__name(winnerCard, "winnerCard");
+__name(winnerInfo, "winnerInfo");
+function checkInstructions(env, p) {
+  if (!p.winner_ig) {
+    return `
+
+\u23F3 G'olib Instagram username'ini yuborishi kutilmoqda. Yuborgach, shu yerga xabar keladi.`;
+  }
+  return `
+
+\u{1F449} <b>Instagram'ni qo'lda tekshiring:</b>
+@${escapeHtml(env.INSTAGRAM_1)} va @${escapeHtml(env.INSTAGRAM_2)} sahifalaringizda <b>Followers</b> \u2192 qidiruvga <code>${escapeHtml(p.winner_ig)}</code> yozing.
+Ikkala sahifada ham bo'lsa \u2014 \xABTasdiqlash\xBB, bo'lmasa \u2014 \xABQayta aniqlash\xBB.`;
+}
+__name(checkInstructions, "checkInstructions");
 function winnerCardKeyboard(id) {
   return {
     inline_keyboard: [
@@ -369,11 +360,36 @@ function winnerCardKeyboard(id) {
   };
 }
 __name(winnerCardKeyboard, "winnerCardKeyboard");
+async function notifyAdminsWinnerInfo(env, tg, p) {
+  const text = `\u{1F4E9} <b>G'olib ma'lumot yubordi</b>
+
+${winnerInfo(p)}${checkInstructions(env, p)}`;
+  for (const adminId of parseAdminIds(env.ADMIN_IDS)) {
+    await tg.sendMessage(adminId, text, winnerCardKeyboard(p.id)).catch((e) => console.error("admin notify:", e));
+  }
+}
+__name(notifyAdminsWinnerInfo, "notifyAdminsWinnerInfo");
+async function askWinnerForInfo(env, tg, p) {
+  await setState(env.DB, p.tg_id, { state: "winner_phone", data: {} });
+  try {
+    await tg.sendMessage(p.tg_id, T.winnerSelected(p.id), PHONE_KEYBOARD);
+    return true;
+  } catch (e) {
+    console.error("g'olibga xabar yuborilmadi:", e);
+    return false;
+  }
+}
+__name(askWinnerForInfo, "askWinnerForInfo");
 async function draw(env, tg, adminId, chatId) {
   const pending = await pendingParticipant(env.DB);
   if (pending) {
-    await tg.sendMessage(chatId, "\u23F3 Avval aniqlangan g'olib hali tasdiqlanmagan:");
-    await tg.sendMessage(chatId, winnerCard(env, pending, null, 0), winnerCardKeyboard(pending.id));
+    await tg.sendMessage(
+      chatId,
+      `\u23F3 <b>Avval aniqlangan g'olib hali tasdiqlanmagan:</b>
+
+${winnerInfo(pending)}${checkInstructions(env, pending)}`,
+      winnerCardKeyboard(pending.id)
+    );
     return;
   }
   const ids = await activeParticipantIds(env.DB);
@@ -414,7 +430,20 @@ Bot kanalda admin ekanini tekshiring.`
     }
     if (!await changeStatus(env.DB, p.id, "active", "pending")) continue;
     await logDraw(env.DB, p.id, adminId, eligible, "pending");
-    await tg.sendMessage(chatId, winnerCard(env, { ...p, status: "pending" }, eligible, skipped), winnerCardKeyboard(p.id));
+    const delivered = await askWinnerForInfo(env, tg, p);
+    let text = `\u{1F3B2} <b>G'olib aniqlandi!</b> (tasdiqlash kutilmoqda)
+
+${winnerInfo(p)}
+
+\u{1F465} Qur'ada qatnashgan faol ishtirokchilar: <b>${eligible}</b>
+`;
+    if (skipped > 0) text += `\u{1F6AB} Telegram kanaldan chiqib ketgani uchun chetlatildi: <b>${skipped}</b> ta
+`;
+    text += `\u2705 Telegram kanal obunasi tasdiqlandi.
+
+`;
+    text += delivered ? `\u{1F4E8} G'olibga bot orqali xabar yuborildi: telefon raqami va Instagram username so'raldi. Javob kelishi bilan sizga yuboriladi.` : `\u26A0\uFE0F <b>G'olibga xabar yetib bormadi</b> (botni bloklagan bo'lishi mumkin). ` + (p.tg_username ? `Telegram orqali @${escapeHtml(p.tg_username)} ga yozib ko'ring yoki qayta aniqlang.` : `Uning Telegram username'i yo'q \u2014 bog'lanish imkoni bo'lmasa, qayta aniqlang.`);
+    await tg.sendMessage(chatId, text, winnerCardKeyboard(p.id));
     return;
   }
   await tg.sendMessage(
@@ -428,16 +457,27 @@ __name(draw, "draw");
 async function exportExcel(env, tg, chatId) {
   const list = await allParticipants(env.DB);
   const rows = [
-    ["\u2116", "Ism", "Telefon", "Instagram", "Telegram username", "Telegram ID", "Manba", "Holat", "Izoh", "Ro'yxatdan o'tgan (Toshkent)"],
+    [
+      "Kod",
+      "Ism (Telegram)",
+      "Telegram username",
+      "Telegram ID",
+      "Manba",
+      "Holat",
+      "Telefon (g'olib)",
+      "Instagram (g'olib)",
+      "Izoh",
+      "Qatnashgan vaqti (Toshkent)"
+    ],
     ...list.map((p) => [
-      p.id,
-      p.full_name,
-      p.phone,
-      `@${p.ig_username}`,
+      code(p.id),
+      fullName(p),
       p.tg_username ? `@${p.tg_username}` : "",
       p.tg_id,
       p.source,
       STATUS_LABEL[p.status] ?? p.status,
+      p.winner_phone,
+      p.winner_ig ? `@${p.winner_ig}` : "",
       p.note,
       tashkentTime(p.created_at)
     ])
@@ -457,12 +497,11 @@ async function showWinners(env, tg, chatId) {
     await tg.sendMessage(chatId, "Hali g'olib aniqlanmagan.");
     return;
   }
-  const lines = list.map(
-    (p) => `${p.status === "winner" ? "\u{1F3C6}" : "\u23F3"} \u2116${p.id} \u2014 ${escapeHtml(p.full_name)}, ${escapeHtml(p.phone)}, <a href="https://instagram.com/${p.ig_username}">@${escapeHtml(p.ig_username)}</a>` + (p.status === "pending" ? " <i>(tasdiqlanmagan)</i>" : "")
+  const blocks = list.map(
+    (p) => `${p.status === "winner" ? "\u{1F3C6} <b>G'olib</b>" : "\u23F3 <b>Tasdiqlanmagan</b>"}
+${winnerInfo(p)}`
   );
-  await tg.sendMessage(chatId, `\u{1F3C6} <b>G'oliblar:</b>
-
-${lines.join("\n")}`);
+  await tg.sendMessage(chatId, blocks.join("\n\n"));
 }
 __name(showWinners, "showWinners");
 async function handleAdminCallback(env, tg, cq) {
@@ -500,49 +539,49 @@ async function handleAdminCallback(env, tg, cq) {
       return;
     case "ok": {
       const id = Number(arg);
-      const p = await getParticipant(env.DB, id);
-      if (!p || !await changeStatus(env.DB, id, "pending", "winner")) {
+      if (!await changeStatus(env.DB, id, "pending", "winner")) {
         await tg.answerCallback(cq.id, "Bu ishtirokchi allaqachon ko'rib chiqilgan", true);
         return;
       }
+      const p = await getParticipant(env.DB, id);
       await logDraw(env.DB, id, cq.from.id, 0, "confirmed");
+      await clearState(env.DB, p.tg_id);
       await tg.answerCallback(cq.id, "G'olib tasdiqlandi!");
       if (messageId) {
-        await tg.editMessageText(
-          chatId,
-          messageId,
-          winnerCard(env, p, null, 0).split("\n\n\u2705 Telegram")[0] + "\n\n\u{1F3C6} <b>G'OLIB TASDIQLANDI</b>"
-        );
+        await tg.editMessageText(chatId, messageId, `\u{1F3C6} <b>G'OLIB TASDIQLANDI</b>
+
+${winnerInfo(p)}`);
       }
       let notified = true;
       try {
-        await tg.sendMessage(p.tg_id, T.winnerMessage);
+        await tg.sendMessage(p.tg_id, T.winnerConfirmed, { remove_keyboard: true });
       } catch (e) {
         console.error("g'olibga xabar yuborilmadi:", e);
         notified = false;
       }
       await tg.sendMessage(
         chatId,
-        notified ? `\u2705 G'olibga bot orqali tabrik xabari yuborildi. Telefon: <b>${escapeHtml(p.phone)}</b>` : `\u26A0\uFE0F G'olibga xabar yuborib bo'lmadi (botni bloklagan bo'lishi mumkin). Telefon orqali bog'laning: <b>${escapeHtml(p.phone)}</b>`
+        notified ? "\u2705 G'olibga bot orqali tabrik xabari yuborildi." : "\u26A0\uFE0F G'olibga xabar yuborib bo'lmadi (botni bloklagan bo'lishi mumkin). Telefon yoki Telegram orqali bog'laning."
       );
       return;
     }
     case "no": {
       const id = Number(arg);
-      const p = await getParticipant(env.DB, id);
-      if (!p || !await changeStatus(env.DB, id, "pending", "disqualified", "Instagram sharti bajarilmagan")) {
+      if (!await changeStatus(env.DB, id, "pending", "disqualified", "Shartlar bajarilmagan (admin tekshiruvi)")) {
         await tg.answerCallback(cq.id, "Bu ishtirokchi allaqachon ko'rib chiqilgan", true);
         return;
       }
-      await logDraw(env.DB, id, cq.from.id, 0, "rejected_instagram");
+      const p = await getParticipant(env.DB, id);
+      await logDraw(env.DB, id, cq.from.id, 0, "rejected");
+      await clearState(env.DB, p.tg_id);
       await tg.answerCallback(cq.id, "Chetlatildi, yangi g'olib aniqlanmoqda...");
       if (messageId) {
-        await tg.editMessageText(
-          chatId,
-          messageId,
-          winnerCard(env, p, null, 0).split("\n\n\u2705 Telegram")[0] + "\n\n\u274C <b>Chetlatildi: Instagram sharti bajarilmagan</b>"
-        );
+        await tg.editMessageText(chatId, messageId, `\u274C <b>Chetlatildi: shartlar bajarilmagan</b>
+
+${winnerInfo(p)}`);
       }
+      await tg.sendMessage(p.tg_id, T.winnerRejected, { remove_keyboard: true }).catch(() => {
+      });
       await draw(env, tg, cq.from.id, chatId);
       return;
     }
@@ -554,11 +593,11 @@ __name(handleAdminCallback, "handleAdminCallback");
 
 // src/telegram.ts
 var TelegramError = class extends Error {
-  constructor(method, description, code) {
+  constructor(method, description, code2) {
     super(`${method}: ${description}`);
     this.method = method;
     this.description = description;
-    this.code = code;
+    this.code = code2;
   }
   method;
   description;
@@ -631,23 +670,27 @@ var REMOVE_KEYBOARD = { remove_keyboard: true };
 function welcomeKeyboard(env) {
   return {
     inline_keyboard: [
-      [{ text: `\u{1F4F8} Instagram: @${env.INSTAGRAM_1}`, url: `https://instagram.com/${env.INSTAGRAM_1}` }],
-      [{ text: `\u{1F4F8} Instagram: @${env.INSTAGRAM_2}`, url: `https://instagram.com/${env.INSTAGRAM_2}` }],
-      [{ text: "\u{1F4E2} Telegram kanal", url: channelUrl(env.CHANNEL, env.CHANNEL_URL) }],
-      [{ text: T.subscribeButton, callback_data: "sub" }]
+      [{ text: `1\uFE0F\u20E3 Instagram: @${env.INSTAGRAM_1}`, url: `https://instagram.com/${env.INSTAGRAM_1}` }],
+      [{ text: `2\uFE0F\u20E3 Instagram: @${env.INSTAGRAM_2}`, url: `https://instagram.com/${env.INSTAGRAM_2}` }],
+      [{ text: "3\uFE0F\u20E3 Telegram kanal", url: channelUrl(env.CHANNEL, env.CHANNEL_URL) }],
+      [{ text: T.confirmButton, callback_data: "sub" }]
     ]
   };
 }
 __name(welcomeKeyboard, "welcomeKeyboard");
-async function sendWelcome(env, tg, chatId) {
-  await tg.sendMessage(chatId, T.welcome(env.INSTAGRAM_1, env.INSTAGRAM_2), welcomeKeyboard(env));
-}
-__name(sendWelcome, "sendWelcome");
 async function handleStart(env, tg, msg, payload) {
   const user = msg.from;
   const existing = await getParticipantByTg(env.DB, user.id);
   if (existing) {
-    await tg.sendMessage(msg.chat.id, T.alreadyRegistered(existing.id, existing.ig_username), REMOVE_KEYBOARD);
+    await refreshTelegramInfo(env.DB, user);
+    const state = await getState(env.DB, user.id);
+    if (existing.status === "pending" && state?.state === "winner_phone") {
+      await tg.sendMessage(msg.chat.id, T.winnerSelected(existing.id), PHONE_KEYBOARD);
+    } else if (existing.status === "pending" && state?.state === "winner_ig") {
+      await tg.sendMessage(msg.chat.id, T.askInstagram, REMOVE_KEYBOARD);
+    } else {
+      await tg.sendMessage(msg.chat.id, T.alreadyRegistered(existing.id), REMOVE_KEYBOARD);
+    }
     return;
   }
   if (!await isRegistrationOpen(env.DB)) {
@@ -657,171 +700,98 @@ async function handleStart(env, tg, msg, payload) {
   const prev = await getState(env.DB, user.id);
   const source = payload ? parseSource(payload) : prev?.data.source ?? "direct";
   await setState(env.DB, user.id, { state: "subscribe", data: { source } });
-  await sendWelcome(env, tg, msg.chat.id);
+  await tg.sendMessage(msg.chat.id, T.welcome(env.INSTAGRAM_1, env.INSTAGRAM_2), welcomeKeyboard(env));
 }
 __name(handleStart, "handleStart");
 async function handleUserMessage(env, tg, msg) {
   const user = msg.from;
   const chatId = msg.chat.id;
-  const state = await getState(env.DB, user.id);
-  if (!state) {
-    const existing = await getParticipantByTg(env.DB, user.id);
-    if (existing) {
-      await tg.sendMessage(chatId, T.alreadyRegistered(existing.id, existing.ig_username));
-    } else {
-      await tg.sendMessage(chatId, T.pressStart);
-    }
-    return;
-  }
-  switch (state.state) {
-    case "subscribe":
-      await sendWelcome(env, tg, chatId);
-      return;
-    case "name": {
-      const name = (msg.text ?? "").replace(/\s+/g, " ").trim();
-      if (name.length < 2 || name.length > 64 || name.startsWith("/")) {
-        await tg.sendMessage(chatId, T.badName);
-        return;
-      }
-      await setState(env.DB, user.id, { state: "phone", data: { ...state.data, name } });
-      await tg.sendMessage(chatId, T.askPhone, {
-        keyboard: [[{ text: T.phoneButton, request_contact: true }]],
-        resize_keyboard: true,
-        one_time_keyboard: true
-      });
+  const [state, participant] = await Promise.all([
+    getState(env.DB, user.id),
+    getParticipantByTg(env.DB, user.id)
+  ]);
+  if (participant && (state?.state === "winner_phone" || state?.state === "winner_ig")) {
+    if (participant.status !== "pending") {
+      await clearState(env.DB, user.id);
+      await tg.sendMessage(chatId, T.alreadyRegistered(participant.id), REMOVE_KEYBOARD);
       return;
     }
-    case "phone": {
+    if (state.state === "winner_phone") {
       if (!msg.contact || msg.contact.user_id !== user.id) {
-        await tg.sendMessage(chatId, T.badPhone);
+        await tg.sendMessage(chatId, T.badPhone, PHONE_KEYBOARD);
         return;
       }
       const phone = normalizePhone(msg.contact.phone_number);
-      if (await isPhoneTaken(env.DB, phone, user.id)) {
-        await tg.sendMessage(chatId, T.phoneTaken, REMOVE_KEYBOARD);
-        return;
-      }
-      await setState(env.DB, user.id, { state: "instagram", data: { ...state.data, phone } });
+      await setWinnerPhone(env.DB, participant.id, phone);
+      await setState(env.DB, user.id, { state: "winner_ig", data: {} });
       await tg.sendMessage(chatId, T.askInstagram, REMOVE_KEYBOARD);
+      await notifyAdminsWinnerInfo(env, tg, { ...participant, winner_phone: phone });
       return;
     }
-    case "instagram": {
-      const ig = parseInstagramUsername(msg.text);
-      if (!ig) {
-        await tg.sendMessage(chatId, T.badInstagram);
-        return;
-      }
-      if (await isInstagramTaken(env.DB, ig, user.id)) {
-        await tg.sendMessage(chatId, T.instagramTaken);
-        return;
-      }
-      await setState(env.DB, user.id, { state: "confirm", data: { ...state.data, ig } });
-      await tg.sendMessage(chatId, T.confirm(state.data.name, state.data.phone, ig), {
-        inline_keyboard: [
-          [{ text: T.confirmYes, callback_data: "reg_yes" }],
-          [{ text: T.confirmEdit, callback_data: "reg_edit" }]
-        ]
-      });
+    const ig = parseInstagramUsername(msg.text);
+    if (!ig) {
+      await tg.sendMessage(chatId, T.badInstagram);
       return;
     }
-    case "confirm":
-      await tg.sendMessage(chatId, T.confirm(state.data.name, state.data.phone, state.data.ig), {
-        inline_keyboard: [
-          [{ text: T.confirmYes, callback_data: "reg_yes" }],
-          [{ text: T.confirmEdit, callback_data: "reg_edit" }]
-        ]
-      });
-      return;
+    await setWinnerInstagram(env.DB, participant.id, ig);
+    await clearState(env.DB, user.id);
+    await tg.sendMessage(chatId, T.winnerInfoReceived);
+    await notifyAdminsWinnerInfo(env, tg, { ...participant, winner_ig: ig });
+    return;
   }
+  if (participant) {
+    await refreshTelegramInfo(env.DB, user);
+    await tg.sendMessage(chatId, T.alreadyRegistered(participant.id), REMOVE_KEYBOARD);
+    return;
+  }
+  if (state?.state === "subscribe") {
+    await tg.sendMessage(chatId, T.welcome(env.INSTAGRAM_1, env.INSTAGRAM_2), welcomeKeyboard(env));
+    return;
+  }
+  await tg.sendMessage(chatId, T.pressStart);
 }
 __name(handleUserMessage, "handleUserMessage");
 async function handleUserCallback(env, tg, cq) {
+  if (cq.data !== "sub") {
+    await tg.answerCallback(cq.id);
+    return;
+  }
   const user = cq.from;
   const chatId = cq.message?.chat.id ?? user.id;
+  const existing = await getParticipantByTg(env.DB, user.id);
+  if (existing) {
+    await tg.answerCallback(cq.id);
+    await tg.sendMessage(chatId, T.alreadyRegistered(existing.id));
+    return;
+  }
+  if (!await isRegistrationOpen(env.DB)) {
+    await tg.answerCallback(cq.id);
+    await tg.sendMessage(chatId, T.registrationClosed);
+    return;
+  }
+  let member;
+  try {
+    member = await tg.isChannelMember(channelChatId(env.CHANNEL), user.id);
+  } catch (e) {
+    console.error("getChatMember xatosi (bot kanalda adminmi?):", e);
+    await tg.answerCallback(cq.id, T.techError, true);
+    return;
+  }
+  if (!member) {
+    await tg.answerCallback(cq.id, T.notSubscribed, true);
+    return;
+  }
   const state = await getState(env.DB, user.id);
-  if (cq.data === "sub") {
-    if (!state || state.state !== "subscribe") {
-      await tg.answerCallback(cq.id);
-      return;
-    }
-    let member;
-    try {
-      member = await tg.isChannelMember(channelChatId(env.CHANNEL), user.id);
-    } catch (e) {
-      console.error("getChatMember xatosi (bot kanalda adminmi?):", e);
-      await tg.answerCallback(cq.id, T.techError, true);
-      return;
-    }
-    if (!member) {
-      await tg.answerCallback(cq.id, T.notSubscribed, true);
-      return;
-    }
-    await tg.answerCallback(cq.id, T.subscribedOk);
-    await setState(env.DB, user.id, { state: "name", data: state.data });
-    await tg.sendMessage(chatId, T.askName);
-    return;
-  }
-  if (cq.data === "reg_edit") {
-    await tg.answerCallback(cq.id);
-    if (!state || state.state !== "confirm") return;
-    await setState(env.DB, user.id, { state: "name", data: { source: state.data.source } });
-    if (cq.message) await tg.editMessageText(chatId, cq.message.message_id, "\u270F\uFE0F Qaytadan to'ldiramiz.");
-    await tg.sendMessage(chatId, T.askName);
-    return;
-  }
-  if (cq.data === "reg_yes") {
-    if (!state || state.state !== "confirm") {
-      await tg.answerCallback(cq.id);
-      return;
-    }
-    if (!await isRegistrationOpen(env.DB)) {
-      await tg.answerCallback(cq.id);
-      await clearState(env.DB, user.id);
-      await tg.sendMessage(chatId, T.registrationClosed);
-      return;
-    }
-    try {
-      if (!await tg.isChannelMember(channelChatId(env.CHANNEL), user.id)) {
-        await tg.answerCallback(cq.id, T.notSubscribed, true);
-        return;
-      }
-    } catch (e) {
-      console.error("getChatMember xatosi:", e);
-      await tg.answerCallback(cq.id, T.techError, true);
-      return;
-    }
-    const { name, phone, ig, source } = state.data;
-    const result = await insertParticipant(env.DB, {
-      tgId: user.id,
-      tgUsername: user.username,
-      fullName: name,
-      phone,
-      ig,
-      source: source ?? "direct"
-    });
-    await tg.answerCallback(cq.id);
-    if (!result.ok) {
-      if (result.reason === "tg") {
-        await clearState(env.DB, user.id);
-        const existing = await getParticipantByTg(env.DB, user.id);
-        if (existing) await tg.sendMessage(chatId, T.alreadyRegistered(existing.id, existing.ig_username));
-      } else if (result.reason === "phone") {
-        await setState(env.DB, user.id, { state: "phone", data: state.data });
-        await tg.sendMessage(chatId, T.phoneTaken);
-      } else {
-        await setState(env.DB, user.id, { state: "instagram", data: state.data });
-        await tg.sendMessage(chatId, `${T.instagramTaken}
-
-${T.askInstagram}`);
-      }
-      return;
-    }
-    await clearState(env.DB, user.id);
-    if (cq.message) await tg.editMessageText(chatId, cq.message.message_id, T.confirm(name, phone, ig) + "\n\n\u2705");
-    await tg.sendMessage(chatId, T.registered(result.id));
-    return;
-  }
-  await tg.answerCallback(cq.id);
+  const participant = await registerParticipant(env.DB, {
+    tgId: user.id,
+    tgUsername: user.username,
+    firstName: user.first_name,
+    lastName: user.last_name,
+    source: state?.data.source ?? "direct"
+  });
+  await clearState(env.DB, user.id);
+  await tg.answerCallback(cq.id, "\u2705");
+  await tg.sendMessage(chatId, T.registered(participant.id));
 }
 __name(handleUserCallback, "handleUserCallback");
 

@@ -1,8 +1,8 @@
 import * as db from "./db";
 import { Telegram } from "./telegram";
-import { T } from "./texts";
+import { code, PHONE_KEYBOARD, T } from "./texts";
 import type { Env, InlineKeyboard, Participant, TgCallbackQuery } from "./types";
-import { channelChatId, escapeHtml, secureRandomIndex, toExcelTsv } from "./utils";
+import { channelChatId, escapeHtml, parseAdminIds, secureRandomIndex, toExcelTsv } from "./utils";
 
 /** Bitta bosishda nechta ishtirokchini kanal obunasi bo'yicha tekshirish mumkin (Cloudflare limitlari uchun). */
 const MAX_DRAW_ATTEMPTS = 20;
@@ -20,6 +20,8 @@ function tashkentTime(utc: string): string {
   if (Number.isNaN(d.getTime())) return utc;
   return new Date(d.getTime() + 5 * 3600_000).toISOString().replace("T", " ").slice(0, 16);
 }
+
+const fullName = (p: Participant) => [p.first_name, p.last_name].filter(Boolean).join(" ");
 
 async function panelText(env: Env): Promise<string> {
   const s = await db.stats(env.DB);
@@ -60,28 +62,35 @@ export async function showPanel(env: Env, tg: Telegram, chatId: number) {
   await tg.sendMessage(chatId, await panelText(env), await panelKeyboard(env));
 }
 
-function winnerCard(env: Env, p: Participant, eligible: number | null, skipped: number): string {
-  const tgLink = p.tg_username
-    ? `<a href="tg://user?id=${p.tg_id}">${escapeHtml(p.full_name)}</a> (@${escapeHtml(p.tg_username)})`
-    : `<a href="tg://user?id=${p.tg_id}">${escapeHtml(p.full_name)}</a>`;
-  let text =
-    `🎲 <b>G'olib aniqlandi!</b> (tasdiqlash kutilmoqda)\n\n` +
-    `🎟 Raqam: <b>№${p.id}</b>\n` +
-    `👤 Ism: <b>${escapeHtml(p.full_name)}</b>\n` +
-    `📱 Telefon: <b>${escapeHtml(p.phone)}</b>\n` +
-    `📸 Instagram: <a href="https://instagram.com/${p.ig_username}">@${escapeHtml(p.ig_username)}</a>\n` +
-    `💬 Telegram: ${tgLink}\n` +
+/** G'olib haqidagi asosiy ma'lumotlar (kartaning tepa qismi). */
+function winnerInfo(p: Participant): string {
+  const name = escapeHtml(fullName(p));
+  return (
+    `🎟 Kod: <b>${code(p.id)}</b>\n` +
+    `👤 Telegram: <a href="tg://user?id=${p.tg_id}">${name}</a>` +
+    (p.tg_username ? ` (@${escapeHtml(p.tg_username)})` : " <i>(username yo'q)</i>") +
+    `\n🆔 Telegram ID: <code>${p.tg_id}</code>\n` +
+    `📱 Telefon: ${p.winner_phone ? `<b>${escapeHtml(p.winner_phone)}</b>` : "⏳ <i>kutilmoqda</i>"}\n` +
+    `📸 Instagram: ${
+      p.winner_ig
+        ? `<a href="https://instagram.com/${p.winner_ig}">@${escapeHtml(p.winner_ig)}</a>`
+        : "⏳ <i>kutilmoqda</i>"
+    }\n` +
     `📍 Manba: ${escapeHtml(p.source)}\n` +
-    `🕒 Ro'yxatdan o'tgan: ${tashkentTime(p.created_at)}\n`;
-  if (eligible !== null) text += `\n👥 Qur'ada qatnashgan faol ishtirokchilar: <b>${eligible}</b>\n`;
-  if (skipped > 0) text += `🚫 Telegram kanaldan chiqib ketgani uchun chetlatildi: <b>${skipped}</b> ta\n`;
-  text +=
-    `\n✅ Telegram kanal obunasi tasdiqlandi.\n\n` +
-    `👉 <b>Endi Instagram'ni qo'lda tekshiring:</b>\n` +
+    `🕒 Qatnashgan vaqti: ${tashkentTime(p.created_at)}`
+  );
+}
+
+function checkInstructions(env: Env, p: Participant): string {
+  if (!p.winner_ig) {
+    return `\n\n⏳ G'olib Instagram username'ini yuborishi kutilmoqda. Yuborgach, shu yerga xabar keladi.`;
+  }
+  return (
+    `\n\n👉 <b>Instagram'ni qo'lda tekshiring:</b>\n` +
     `@${escapeHtml(env.INSTAGRAM_1)} va @${escapeHtml(env.INSTAGRAM_2)} sahifalaringizda ` +
-    `<b>Followers</b> → qidiruvga <code>${escapeHtml(p.ig_username)}</code> yozing.\n` +
-    `Ikkala sahifada ham bo'lsa — «Tasdiqlash», bo'lmasa — «Qayta aniqlash».`;
-  return text;
+    `<b>Followers</b> → qidiruvga <code>${escapeHtml(p.winner_ig)}</code> yozing.\n` +
+    `Ikkala sahifada ham bo'lsa — «Tasdiqlash», bo'lmasa — «Qayta aniqlash».`
+  );
 }
 
 function winnerCardKeyboard(id: number): InlineKeyboard {
@@ -93,11 +102,34 @@ function winnerCardKeyboard(id: number): InlineKeyboard {
   };
 }
 
+/** G'olib telefon yoki Instagram yuborganda barcha adminlarga xabar beradi. */
+export async function notifyAdminsWinnerInfo(env: Env, tg: Telegram, p: Participant) {
+  const text = `📩 <b>G'olib ma'lumot yubordi</b>\n\n${winnerInfo(p)}${checkInstructions(env, p)}`;
+  for (const adminId of parseAdminIds(env.ADMIN_IDS)) {
+    await tg.sendMessage(adminId, text, winnerCardKeyboard(p.id)).catch((e) => console.error("admin notify:", e));
+  }
+}
+
+/** G'olibga xabar yuborib, telefon va Instagram so'raydi. Yetib borsa true. */
+async function askWinnerForInfo(env: Env, tg: Telegram, p: Participant): Promise<boolean> {
+  await db.setState(env.DB, p.tg_id, { state: "winner_phone", data: {} });
+  try {
+    await tg.sendMessage(p.tg_id, T.winnerSelected(p.id), PHONE_KEYBOARD);
+    return true;
+  } catch (e) {
+    console.error("g'olibga xabar yuborilmadi:", e);
+    return false;
+  }
+}
+
 async function draw(env: Env, tg: Telegram, adminId: number, chatId: number) {
   const pending = await db.pendingParticipant(env.DB);
   if (pending) {
-    await tg.sendMessage(chatId, "⏳ Avval aniqlangan g'olib hali tasdiqlanmagan:");
-    await tg.sendMessage(chatId, winnerCard(env, pending, null, 0), winnerCardKeyboard(pending.id));
+    await tg.sendMessage(
+      chatId,
+      `⏳ <b>Avval aniqlangan g'olib hali tasdiqlanmagan:</b>\n\n${winnerInfo(pending)}${checkInstructions(env, pending)}`,
+      winnerCardKeyboard(pending.id),
+    );
     return;
   }
 
@@ -147,7 +179,21 @@ async function draw(env: Env, tg: Telegram, adminId: number, chatId: number) {
 
     if (!(await db.changeStatus(env.DB, p.id, "active", "pending"))) continue;
     await db.logDraw(env.DB, p.id, adminId, eligible, "pending");
-    await tg.sendMessage(chatId, winnerCard(env, { ...p, status: "pending" }, eligible, skipped), winnerCardKeyboard(p.id));
+    const delivered = await askWinnerForInfo(env, tg, p);
+
+    let text =
+      `🎲 <b>G'olib aniqlandi!</b> (tasdiqlash kutilmoqda)\n\n${winnerInfo(p)}\n\n` +
+      `👥 Qur'ada qatnashgan faol ishtirokchilar: <b>${eligible}</b>\n`;
+    if (skipped > 0) text += `🚫 Telegram kanaldan chiqib ketgani uchun chetlatildi: <b>${skipped}</b> ta\n`;
+    text += `✅ Telegram kanal obunasi tasdiqlandi.\n\n`;
+    text += delivered
+      ? `📨 G'olibga bot orqali xabar yuborildi: telefon raqami va Instagram username so'raldi. ` +
+        `Javob kelishi bilan sizga yuboriladi.`
+      : `⚠️ <b>G'olibga xabar yetib bormadi</b> (botni bloklagan bo'lishi mumkin). ` +
+        (p.tg_username
+          ? `Telegram orqali @${escapeHtml(p.tg_username)} ga yozib ko'ring yoki qayta aniqlang.`
+          : `Uning Telegram username'i yo'q — bog'lanish imkoni bo'lmasa, qayta aniqlang.`);
+    await tg.sendMessage(chatId, text, winnerCardKeyboard(p.id));
     return;
   }
 
@@ -162,16 +208,19 @@ async function draw(env: Env, tg: Telegram, adminId: number, chatId: number) {
 async function exportExcel(env: Env, tg: Telegram, chatId: number) {
   const list = await db.allParticipants(env.DB);
   const rows: (string | number | null)[][] = [
-    ["№", "Ism", "Telefon", "Instagram", "Telegram username", "Telegram ID", "Manba", "Holat", "Izoh", "Ro'yxatdan o'tgan (Toshkent)"],
+    [
+      "Kod", "Ism (Telegram)", "Telegram username", "Telegram ID", "Manba", "Holat",
+      "Telefon (g'olib)", "Instagram (g'olib)", "Izoh", "Qatnashgan vaqti (Toshkent)",
+    ],
     ...list.map((p) => [
-      p.id,
-      p.full_name,
-      p.phone,
-      `@${p.ig_username}`,
+      code(p.id),
+      fullName(p),
       p.tg_username ? `@${p.tg_username}` : "",
       p.tg_id,
       p.source,
       STATUS_LABEL[p.status] ?? p.status,
+      p.winner_phone,
+      p.winner_ig ? `@${p.winner_ig}` : "",
       p.note,
       tashkentTime(p.created_at),
     ]),
@@ -191,13 +240,10 @@ async function showWinners(env: Env, tg: Telegram, chatId: number) {
     await tg.sendMessage(chatId, "Hali g'olib aniqlanmagan.");
     return;
   }
-  const lines = list.map(
-    (p) =>
-      `${p.status === "winner" ? "🏆" : "⏳"} №${p.id} — ${escapeHtml(p.full_name)}, ${escapeHtml(p.phone)}, ` +
-      `<a href="https://instagram.com/${p.ig_username}">@${escapeHtml(p.ig_username)}</a>` +
-      (p.status === "pending" ? " <i>(tasdiqlanmagan)</i>" : ""),
+  const blocks = list.map(
+    (p) => `${p.status === "winner" ? "🏆 <b>G'olib</b>" : "⏳ <b>Tasdiqlanmagan</b>"}\n${winnerInfo(p)}`,
   );
-  await tg.sendMessage(chatId, `🏆 <b>G'oliblar:</b>\n\n${lines.join("\n")}`);
+  await tg.sendMessage(chatId, blocks.join("\n\n"));
 }
 
 export async function handleAdminCallback(env: Env, tg: Telegram, cq: TgCallbackQuery) {
@@ -242,23 +288,20 @@ export async function handleAdminCallback(env: Env, tg: Telegram, cq: TgCallback
 
     case "ok": {
       const id = Number(arg);
-      const p = await db.getParticipant(env.DB, id);
-      if (!p || !(await db.changeStatus(env.DB, id, "pending", "winner"))) {
+      if (!(await db.changeStatus(env.DB, id, "pending", "winner"))) {
         await tg.answerCallback(cq.id, "Bu ishtirokchi allaqachon ko'rib chiqilgan", true);
         return;
       }
+      const p = (await db.getParticipant(env.DB, id))!;
       await db.logDraw(env.DB, id, cq.from.id, 0, "confirmed");
+      await db.clearState(env.DB, p.tg_id);
       await tg.answerCallback(cq.id, "G'olib tasdiqlandi!");
       if (messageId) {
-        await tg.editMessageText(
-          chatId,
-          messageId,
-          winnerCard(env, p, null, 0).split("\n\n✅ Telegram")[0] + "\n\n🏆 <b>G'OLIB TASDIQLANDI</b>",
-        );
+        await tg.editMessageText(chatId, messageId, `🏆 <b>G'OLIB TASDIQLANDI</b>\n\n${winnerInfo(p)}`);
       }
       let notified = true;
       try {
-        await tg.sendMessage(p.tg_id, T.winnerMessage);
+        await tg.sendMessage(p.tg_id, T.winnerConfirmed, { remove_keyboard: true });
       } catch (e) {
         console.error("g'olibga xabar yuborilmadi:", e);
         notified = false;
@@ -266,28 +309,26 @@ export async function handleAdminCallback(env: Env, tg: Telegram, cq: TgCallback
       await tg.sendMessage(
         chatId,
         notified
-          ? `✅ G'olibga bot orqali tabrik xabari yuborildi. Telefon: <b>${escapeHtml(p.phone)}</b>`
-          : `⚠️ G'olibga xabar yuborib bo'lmadi (botni bloklagan bo'lishi mumkin). Telefon orqali bog'laning: <b>${escapeHtml(p.phone)}</b>`,
+          ? "✅ G'olibga bot orqali tabrik xabari yuborildi."
+          : "⚠️ G'olibga xabar yuborib bo'lmadi (botni bloklagan bo'lishi mumkin). Telefon yoki Telegram orqali bog'laning.",
       );
       return;
     }
 
     case "no": {
       const id = Number(arg);
-      const p = await db.getParticipant(env.DB, id);
-      if (!p || !(await db.changeStatus(env.DB, id, "pending", "disqualified", "Instagram sharti bajarilmagan"))) {
+      if (!(await db.changeStatus(env.DB, id, "pending", "disqualified", "Shartlar bajarilmagan (admin tekshiruvi)"))) {
         await tg.answerCallback(cq.id, "Bu ishtirokchi allaqachon ko'rib chiqilgan", true);
         return;
       }
-      await db.logDraw(env.DB, id, cq.from.id, 0, "rejected_instagram");
+      const p = (await db.getParticipant(env.DB, id))!;
+      await db.logDraw(env.DB, id, cq.from.id, 0, "rejected");
+      await db.clearState(env.DB, p.tg_id);
       await tg.answerCallback(cq.id, "Chetlatildi, yangi g'olib aniqlanmoqda...");
       if (messageId) {
-        await tg.editMessageText(
-          chatId,
-          messageId,
-          winnerCard(env, p, null, 0).split("\n\n✅ Telegram")[0] + "\n\n❌ <b>Chetlatildi: Instagram sharti bajarilmagan</b>",
-        );
+        await tg.editMessageText(chatId, messageId, `❌ <b>Chetlatildi: shartlar bajarilmagan</b>\n\n${winnerInfo(p)}`);
       }
+      await tg.sendMessage(p.tg_id, T.winnerRejected, { remove_keyboard: true }).catch(() => {});
       await draw(env, tg, cq.from.id, chatId);
       return;
     }

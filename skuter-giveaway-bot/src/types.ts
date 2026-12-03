@@ -59,14 +59,17 @@ export interface TgUpdate {
 }
 
 export interface Participant {
+  /** Ishtirok kodi ham shu raqam. */
   id: number;
   tg_id: number;
   tg_username: string | null;
-  full_name: string;
-  phone: string;
-  ig_username: string;
+  first_name: string;
+  last_name: string | null;
   source: string;
   status: "active" | "pending" | "winner" | "disqualified";
+  /** Faqat g'olib bo'lganda so'raladi. */
+  winner_phone: string | null;
+  winner_ig: string | null;
   note: string | null;
   created_at: string;
 }

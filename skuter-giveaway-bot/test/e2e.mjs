@@ -49,19 +49,12 @@ const cb = (id, data) => send({ callback_query: { id: "cq" + uid, from: from(id)
 const lastTo = (chat) => [...calls].reverse().find((c) => c.method === "sendMessage" && c.payload.chat_id === chat)?.payload.text ?? "";
 const lastAlert = () => [...calls].reverse().find((c) => c.method === "answerCallbackQuery")?.payload.text ?? "";
 
-async function register(id, ig, phone, source = "stories") {
+async function register(id, source = "stories") {
   await msg(id, { text: `/start ${source}` });
   assert.match(lastTo(id), /Skuter yutib olish/);
   await cb(id, "sub");
-  assert.match(lastTo(id), /Ism va familiyangizni/);
-  await msg(id, { text: "Aziz Karimov" });
-  assert.match(lastTo(id), /Telefon raqamingizni/);
-  await msg(id, { contact: { phone_number: phone, first_name: "A", user_id: id } });
-  assert.match(lastTo(id), /Instagram username/);
-  await msg(id, { text: ig });
-  assert.match(lastTo(id), /tekshiring/);
-  await cb(id, "reg_yes");
 }
+const codeOf = (text) => text.match(/kodingiz: <b>(\d{4})<\/b>/)?.[1];
 
 try {
   // Forbidden without secret
@@ -72,43 +65,34 @@ try {
   assert.match(setup, /Webhook o'rnatildi/);
   assert.match(setup, /kanalida admin/);
 
-  // To'liq ro'yxatdan o'tish
-  await register(101, "https://www.instagram.com/Aziz.Karimov/?igsh=abc", "998901112233");
-  assert.match(lastTo(101), /№1/);
+  // Tugmalar tartibi: IG1, IG2, Telegram, Tasdiqlash
+  await msg(101, { text: "/start stories" });
+  const kb = [...calls].reverse().find((c) => c.method === "sendMessage" && c.payload.chat_id === 101).payload.reply_markup.inline_keyboard;
+  assert.match(kb[0][0].url, /instagram\.com/);
+  assert.match(kb[1][0].url, /instagram\.com/);
+  assert.match(kb[2][0].url, /t\.me/);
+  assert.equal(kb[3][0].callback_data, "sub");
 
-  // Qayta /start → allaqachon ro'yxatda
+  // Tasdiqlash → darhol kod
+  await cb(101, "sub");
+  assert.equal(codeOf(lastTo(101)), "0001");
+
+  // Qayta /start va qayta tasdiqlash → o'sha kod
   await msg(101, { text: "/start" });
-  assert.match(lastTo(101), /allaqachon ro'yxatdan/);
+  assert.match(lastTo(101), /allaqachon/);
+  await cb(101, "sub");
+  assert.match(lastTo(101), /0001/);
 
-  // Kanalga obuna bo'lmagan user
+  // Kanalga obuna bo'lmagan → kod yo'q
   leftChannel.add(102);
   await msg(102, { text: "/start reels" });
   await cb(102, "sub");
   assert.match(lastAlert(), /obuna bo'lmagansiz/);
   leftChannel.delete(102);
   await cb(102, "sub");
-  await msg(102, { text: "Ali" });
-  // Birovning kontakti qabul qilinmaydi
-  await msg(102, { contact: { phone_number: "998900000000", first_name: "X", user_id: 555 } });
-  assert.match(lastTo(102), /faqat pastdagi/);
-  // Band telefon
-  await msg(102, { contact: { phone_number: "+998 90 111 22 33", first_name: "A", user_id: 102 } });
-  assert.match(lastTo(102), /allaqachon ro'yxatdan o'tilgan/);
+  assert.equal(codeOf(lastTo(102)), "0002");
 
-  // Band instagram + noto'g'ri username
-  await msg(103, { text: "/start bio" });
-  await cb(103, "sub");
-  await msg(103, { text: "Vali" });
-  await msg(103, { contact: { phone_number: "998903334455", first_name: "V", user_id: 103 } });
-  await msg(103, { text: "bad name!!" });
-  assert.match(lastTo(103), /noto'g'ri/);
-  await msg(103, { text: "@aziz.karimov" });
-  assert.match(lastTo(103), /boshqa odam/);
-  await msg(103, { text: "@vali_01" });
-  await cb(103, "reg_yes");
-  assert.match(lastTo(103), /№2/);
-
-  for (let i = 0; i < 5; i++) await register(200 + i, `user_${i}`, `99899000000${i}`, i % 2 ? "reels" : "bio");
+  for (let i = 0; i < 5; i++) await register(200 + i, i % 2 ? "reels" : "bio");
 
   // Ro'yxatni yopish
   await cb(ADMIN, "a:toggle");
@@ -124,40 +108,60 @@ try {
   const panel = lastTo(ADMIN);
   assert.match(panel, /Jami ishtirokchilar: <b>7<\/b>/);
   assert.match(panel, /yopiq/);
+  assert.match(panel, /bio: <b>3<\/b>/);
 
   // Export
   await cb(ADMIN, "a:export");
   assert.ok(calls.some((c) => c.method === "sendDocument"));
 
-  // Draw: barcha faollar kanaldan chiqqan, faqat 103 qolgan
+  // Draw: faqat 102 kanalda qolgan
   for (const id of [101, 200, 201, 202, 203, 204]) leftChannel.add(id);
   await cb(ADMIN, "a:draw");
-  const card = lastTo(ADMIN);
-  assert.match(card, /№2/, card);
-  // Random tartibda: 103 dan oldin tushganlar chetlatiladi (0..6 ta)
-  const sk = Number(card.match(/chetlatildi: <b>(\d+)<\/b>/)?.[1] ?? 0);
-  assert.ok(sk >= 0 && sk <= 6);
+  let card = lastTo(ADMIN);
+  assert.match(card, /Kod: <b>0002<\/b>/, card);
+  assert.match(card, /xabar yuborildi/);
+  // G'olibdan telefon so'raldi
+  assert.match(lastTo(102), /kodingiz \(0002\) tushdi/);
 
   // Pending turganda qayta draw → o'sha karta
   await cb(ADMIN, "a:draw");
-  assert.match(lastTo(ADMIN), /№2/);
+  assert.match(lastTo(ADMIN), /hali tasdiqlanmagan/);
 
-  // Rad etish → boshqa faol yo'q
+  // G'olib birovning kontaktini yuborsa → rad
+  await msg(102, { contact: { phone_number: "998900000000", first_name: "X", user_id: 555 } });
+  assert.match(lastTo(102), /tugmasi orqali/);
+  await msg(102, { contact: { phone_number: "998901112233", first_name: "A", user_id: 102 } });
+  assert.match(lastTo(102), /Instagram username/);
+  assert.match(lastTo(ADMIN), /\+998901112233/);
+  await msg(102, { text: "bad name!!" });
+  assert.match(lastTo(102), /noto'g'ri/);
+  await msg(102, { text: "https://www.instagram.com/Aziz.Karimov/?igsh=abc" });
+  assert.match(lastTo(102), /qabul qilindi/);
+  card = lastTo(ADMIN);
+  assert.match(card, /aziz\.karimov/);
+  assert.match(card, /Followers/);
+
+  // Rad etish → g'olibga xabar, boshqa faol yo'q
   await cb(ADMIN, "a:no:2");
+  assert.match(lastTo(102), /Afsuski/);
   assert.match(lastTo(ADMIN), /Faol ishtirokchi yo'q|qolmadi/);
   await cb(ADMIN, "a:ok:2");
   assert.match(lastAlert(), /allaqachon ko'rib chiqilgan/);
+  // Rad etilgan user endi oddiy javob oladi
+  await msg(102, { text: "salom" });
+  assert.match(lastTo(102), /allaqachon/);
 
-  // Yangi faol ishtirokchi → draw → tasdiqlash
+  // Yangi ishtirokchi → draw → tasdiqlash
   await cb(ADMIN, "a:toggle");
-  await register(400, "winner_ig", "998977777777");
+  await register(400);
+  assert.equal(codeOf(lastTo(400)), "0008");
   await cb(ADMIN, "a:draw");
-  assert.match(lastTo(ADMIN), /№8/);
+  assert.match(lastTo(ADMIN), /Kod: <b>0008<\/b>/);
   await cb(ADMIN, "a:ok:8");
-  assert.match(lastTo(400), /g'olibi bo'ldingiz/);
+  assert.match(lastTo(400), /g'olibi sifatida tasdiqlandingiz/);
   assert.match(lastTo(ADMIN), /tabrik xabari yuborildi/);
   await cb(ADMIN, "a:winners");
-  assert.match(lastTo(ADMIN), /🏆 №8/);
+  assert.match(lastTo(ADMIN), /🏆 <b>G'olib<\/b>[\s\S]*0008/);
 
   console.log(`\n✅ E2E: barcha tekshiruvlar o'tdi (${calls.length} ta Telegram so'rovi)`);
 } catch (e) {

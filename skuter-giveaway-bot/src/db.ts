@@ -5,11 +5,12 @@ const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tg_id INTEGER NOT NULL UNIQUE,
     tg_username TEXT,
-    full_name TEXT NOT NULL,
-    phone TEXT NOT NULL UNIQUE,
-    ig_username TEXT NOT NULL UNIQUE,
+    first_name TEXT NOT NULL,
+    last_name TEXT,
     source TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
+    winner_phone TEXT,
+    winner_ig TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
@@ -40,11 +41,12 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   schemaReady = true;
 }
 
-// ---------- Ro'yxatdan o'tish holati ----------
+// ---------- Foydalanuvchi holati ----------
 
 export interface UserState {
-  state: "subscribe" | "name" | "phone" | "instagram" | "confirm";
-  data: { source?: string; name?: string; phone?: string; ig?: string };
+  /** subscribe — shartlarni ko'rmoqda; winner_phone / winner_ig — g'olibdan ma'lumot so'ralmoqda. */
+  state: "subscribe" | "winner_phone" | "winner_ig";
+  data: { source?: string };
 }
 
 export async function getState(db: D1Database, tgId: number): Promise<UserState | null> {
@@ -96,44 +98,41 @@ export function getParticipant(db: D1Database, id: number) {
   return db.prepare("SELECT * FROM participants WHERE id = ?").bind(id).first<Participant>();
 }
 
-export async function isPhoneTaken(db: D1Database, phone: string, exceptTgId: number): Promise<boolean> {
-  const row = await db
-    .prepare("SELECT 1 FROM participants WHERE phone = ? AND tg_id != ?")
-    .bind(phone, exceptTgId)
-    .first();
-  return row !== null;
-}
-
-export async function isInstagramTaken(db: D1Database, ig: string, exceptTgId: number): Promise<boolean> {
-  const row = await db
-    .prepare("SELECT 1 FROM participants WHERE ig_username = ? AND tg_id != ?")
-    .bind(ig, exceptTgId)
-    .first();
-  return row !== null;
-}
-
-export type InsertResult = { ok: true; id: number } | { ok: false; reason: "tg" | "phone" | "instagram" };
-
-export async function insertParticipant(
+/** Ishtirokchini qo'shadi (allaqachon bo'lsa, borini qaytaradi). */
+export async function registerParticipant(
   db: D1Database,
-  p: { tgId: number; tgUsername?: string; fullName: string; phone: string; ig: string; source: string },
-): Promise<InsertResult> {
-  try {
-    const row = await db
-      .prepare(
-        `INSERT INTO participants (tg_id, tg_username, full_name, phone, ig_username, source)
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
-      )
-      .bind(p.tgId, p.tgUsername ?? null, p.fullName, p.phone, p.ig, p.source)
-      .first<{ id: number }>();
-    return { ok: true, id: row!.id };
-  } catch (e) {
-    const msg = String(e);
-    if (msg.includes("participants.tg_id")) return { ok: false, reason: "tg" };
-    if (msg.includes("participants.phone")) return { ok: false, reason: "phone" };
-    if (msg.includes("participants.ig_username")) return { ok: false, reason: "instagram" };
-    throw e;
-  }
+  p: { tgId: number; tgUsername?: string; firstName: string; lastName?: string; source: string },
+): Promise<Participant> {
+  await db
+    .prepare(
+      `INSERT INTO participants (tg_id, tg_username, first_name, last_name, source)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(tg_id) DO NOTHING`,
+    )
+    .bind(p.tgId, p.tgUsername ?? null, p.firstName, p.lastName ?? null, p.source)
+    .run();
+  return (await getParticipantByTg(db, p.tgId))!;
+}
+
+/** Telegram ism/username o'zgargan bo'lsa yangilab boradi (g'olib bilan bog'lanish uchun). */
+export async function refreshTelegramInfo(
+  db: D1Database,
+  u: { id: number; username?: string; first_name: string; last_name?: string },
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE participants SET tg_username = ?, first_name = ?, last_name = ?
+       WHERE tg_id = ? AND (tg_username IS NOT ? OR first_name IS NOT ? OR last_name IS NOT ?)`,
+    )
+    .bind(u.username ?? null, u.first_name, u.last_name ?? null, u.id, u.username ?? null, u.first_name, u.last_name ?? null)
+    .run();
+}
+
+export async function setWinnerPhone(db: D1Database, id: number, phone: string) {
+  await db.prepare("UPDATE participants SET winner_phone = ? WHERE id = ?").bind(phone, id).run();
+}
+
+export async function setWinnerInstagram(db: D1Database, id: number, ig: string) {
+  await db.prepare("UPDATE participants SET winner_ig = ? WHERE id = ?").bind(ig, id).run();
 }
 
 export async function activeParticipantIds(db: D1Database): Promise<number[]> {
@@ -171,7 +170,7 @@ export async function stats(db: D1Database) {
   const [byStatus, bySource, today] = await db.batch<{ k: string; n: number }>([
     db.prepare("SELECT status AS k, COUNT(*) AS n FROM participants GROUP BY status"),
     db.prepare("SELECT source AS k, COUNT(*) AS n FROM participants GROUP BY source ORDER BY n DESC"),
-    db.prepare("SELECT 'today' AS k, COUNT(*) AS n FROM participants WHERE date(created_at) = date('now')"),
+    db.prepare("SELECT 'today' AS k, COUNT(*) AS n FROM participants WHERE date(created_at, '+5 hours') = date('now', '+5 hours')"),
   ]);
   const status: Record<string, number> = {};
   let total = 0;
@@ -179,12 +178,7 @@ export async function stats(db: D1Database) {
     status[r.k] = r.n;
     total += r.n;
   }
-  return {
-    total,
-    status,
-    sources: bySource.results,
-    today: today.results[0]?.n ?? 0,
-  };
+  return { total, status, sources: bySource.results, today: today.results[0]?.n ?? 0 };
 }
 
 export async function allParticipants(db: D1Database): Promise<Participant[]> {
